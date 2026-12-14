@@ -15,6 +15,11 @@ function normalizeExportExtension(format = 'jpg') {
   return normalized === 'png' ? 'png' : 'jpg';
 }
 
+export function formatExportTimestamp(date = new Date()) {
+  const pad = (value) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+}
+
 export function buildExportFileName(name, format = 'jpg') {
   return `${sanitizeExportBaseName(name)}.${normalizeExportExtension(format)}`;
 }

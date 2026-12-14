@@ -188,11 +188,14 @@ describe('app store bootstrap defaults', () => {
       jpegQuality: 100,
     };
 
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 14, 22, 24, 30));
+
     window.applicationFormApi.selectOutputDir.mockResolvedValue('/tmp/output');
     window.applicationFormApi.capturePreviewPage.mockResolvedValue('data:image/jpeg;base64,CCC');
     window.applicationFormApi.writeExportImages.mockResolvedValue({
       outputDir: '/tmp/output',
-      files: ['/tmp/output/登录手机号码修改申请书.jpg'],
+      files: ['/tmp/output/20261214222430.jpg'],
     });
     window.applicationFormApi.saveConfig.mockResolvedValue({
       template: store.template,
@@ -216,9 +219,11 @@ describe('app store bootstrap defaults', () => {
     expect(window.applicationFormApi.writeExportImages).toHaveBeenCalledWith({
       outputDir: '/tmp/output',
       items: [
-        { fileName: '登录手机号码修改申请书.jpg', dataUrl: 'data:image/jpeg;base64,CCC' },
+        { fileName: '20261214222430.jpg', dataUrl: 'data:image/jpeg;base64,CCC' },
       ],
     });
+
+    vi.useRealTimers();
   });
 
   it('saves generated stamp only after explicit confirmation', async () => {

@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia';
-import { buildUniqueExportFileName } from '../utils/document-template';
+import { buildUniqueExportFileName, formatExportTimestamp } from '../utils/document-template';
 import { buildInitialRichTextContent, DEFAULT_RICH_TEXT_CONTENT, EMPTY_RICH_TEXT_CONTENT } from '../utils/rich-text';
 import { getDefaultSealBoxSize } from '../utils/stamp-layout';
 import {
@@ -464,7 +464,7 @@ export const useAppStore = defineStore('application-form', {
           : [{
               pageName: '',
               pageNumber: 1,
-              fileBaseName: this.template.title || '申请书',
+              fileBaseName: formatExportTimestamp(),
             }];
         for (const page of pages) {
           let dataUrl = '';
