@@ -1,12 +1,15 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
+  buildBlankTokenHtml,
   buildInitialRichTextContent,
   buildVariableTokenHtml,
   decorateEditorTokens,
+  normalizeBlankLength,
   renderRichTextTemplate,
+  sanitizeBlankId,
 } from '../utils/rich-text';
-import { getScaledStampRect } from '../utils/stamp-layout';
+import { getScaledStampRect, STAMP_IMAGE_SCALE } from '../utils/stamp-layout';
 
 const SHEET_WIDTH = 794;
 const SHEET_HEIGHT = 1123;
@@ -57,7 +60,7 @@ const props = defineProps({
   },
 });
 
-const emit = defineEmits(['box-drawn', 'select', 'content-updated', 'content-persist', 'selection-style-change']);
+const emit = defineEmits(['blank-token-edit', 'box-drawn', 'select', 'content-updated', 'content-persist', 'selection-style-change']);
 const TYPING_MARKER = '\u200b';
 
 const pageSurfaceRef = ref(null);
@@ -67,6 +70,7 @@ const draggingBox = ref(null);
 const resizingBox = ref(null);
 const stampBoxSelected = ref(false);
 const editorRef = ref(null);
+const activeBlankTokenId = ref('');
 const savedSelectionRange = ref(null);
 const editorFocused = ref(false);
 const stampImageNaturalSize = ref({ width: 0, height: 0 });
@@ -144,9 +148,9 @@ const verticalRulerMarks = computed(() => {
 const stampReferenceText = computed(() => {
   const box = activeStampBox.value;
   if (!box) return '';
-  const widthCm = (box.width / (SHEET_WIDTH / SHEET_WIDTH_CM)).toFixed(1).replace(/\.0$/, '');
-  const heightCm = (box.height / (SHEET_HEIGHT / SHEET_HEIGHT_CM)).toFixed(1).replace(/\.0$/, '');
-  return `参考盖章区 ${widthCm} x ${heightCm} cm`;
+  const widthCm = (box.width * STAMP_IMAGE_SCALE / (SHEET_WIDTH / SHEET_WIDTH_CM)).toFixed(1).replace(/\.0$/, '');
+  const heightCm = (box.height * STAMP_IMAGE_SCALE / (SHEET_HEIGHT / SHEET_HEIGHT_CM)).toFixed(1).replace(/\.0$/, '');
+  return `章面 ${widthCm} x ${heightCm} cm`;
 });
 
 function toBoxStyle(box) {
@@ -859,7 +863,7 @@ function handleEditorFocus() {
 
 function handleEditorBlur(event) {
   const nextTarget = event?.relatedTarget;
-  if (nextTarget instanceof HTMLElement && nextTarget.closest('.studio-toolbar')) {
+  if (nextTarget instanceof HTMLElement && (nextTarget.closest('.studio-toolbar') || nextTarget.closest('[data-blank-dialog]'))) {
     cacheSelection();
     editorFocused.value = false;
     return;
@@ -875,10 +879,11 @@ function handleEditorPointerDown(event) {
 
 function findTokenElement(node) {
   if (!node) return null;
+  const selector = '[data-variable], [data-blank]';
   if (node.nodeType === Node.ELEMENT_NODE) {
-    return node.closest?.('[data-variable]') || null;
+    return node.closest?.(selector) || null;
   }
-  return node.parentElement?.closest?.('[data-variable]') || null;
+  return node.parentElement?.closest?.(selector) || null;
 }
 
 function getDeepestCandidate(node, direction) {
@@ -997,6 +1002,69 @@ function insertVariableToken(variableName) {
   return true;
 }
 
+function createBlankTokenId() {
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  let suffix = '';
+  for (let index = 0; index < 10; index += 1) {
+    suffix += alphabet[Math.floor(Math.random() * alphabet.length)];
+  }
+  return sanitizeBlankId(`b${Date.now().toString(36)}${suffix}`.slice(0, 24));
+}
+
+function ensureBlankTokenId(token) {
+  const currentId = sanitizeBlankId(token.getAttribute('data-blank-id'));
+  if (currentId) return currentId;
+  const nextId = createBlankTokenId();
+  if (nextId) {
+    token.setAttribute('data-blank-id', nextId);
+  }
+  return nextId;
+}
+
+function findActiveBlankToken() {
+  const id = sanitizeBlankId(activeBlankTokenId.value);
+  if (!id || !editorRef.value) return null;
+  return editorRef.value.querySelector(`[data-blank-id="${id}"]`);
+}
+
+function insertBlankToken() {
+  if (!editorEnabled.value || !editorRef.value) return false;
+  editorRef.value.focus();
+  restoreSelection();
+  insertHtmlAtSelection(buildBlankTokenHtml());
+  persistEditor(true);
+  return true;
+}
+
+function updateActiveBlankToken({ length, underline } = {}) {
+  const token = findActiveBlankToken();
+  const safeLength = normalizeBlankLength(length);
+  if (!token || !safeLength) return false;
+  token.setAttribute('data-blank', '1');
+  token.setAttribute('data-blank-length', String(safeLength));
+  if (underline) {
+    token.setAttribute('data-blank-underline', '1');
+  } else {
+    token.removeAttribute('data-blank-underline');
+  }
+  persistEditor(true);
+  return true;
+}
+
+function handleEditorClick(event) {
+  const target = event.target instanceof Element ? event.target : event.target?.parentElement;
+  const token = target?.closest?.('[data-blank="1"]');
+  if (!token || !editorRef.value?.contains(token)) return;
+  event.preventDefault();
+  const id = ensureBlankTokenId(token);
+  if (!id) return;
+  activeBlankTokenId.value = id;
+  emit('blank-token-edit', {
+    length: normalizeBlankLength(token.getAttribute('data-blank-length')),
+    underline: token.getAttribute('data-blank-underline') === '1',
+  });
+}
+
 function toggleTextFormat(format) {
   const selectionState = getSelectionState();
   if (!selectionState.range) return false;
@@ -1035,9 +1103,11 @@ defineExpose({
   applyParagraphFormatting,
   applyTextStyle,
   getPageSurfaceBounds,
+  insertBlankToken,
   insertVariableToken,
   syncSelectionStyle,
   toggleTextFormat,
+  updateActiveBlankToken,
   waitForCaptureReady,
 });
 
@@ -1137,6 +1207,7 @@ watch(
             contenteditable="true"
             spellcheck="false"
             @blur="handleEditorBlur"
+            @click="handleEditorClick"
             @focus="handleEditorFocus"
             @input="handleEditorInput"
             @keydown="handleEditorKeydown"
@@ -1168,7 +1239,7 @@ watch(
             alt="企业公章"
             @load="handleStampImageLoad"
           />
-          <span v-else class="document-stamp-placeholder">
+          <span v-else-if="!captureMode" class="document-stamp-placeholder">
             {{ stamp.imagePath ? '盖章加载失败' : '请导入盖章' }}
           </span>
           <button

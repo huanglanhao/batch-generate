@@ -3,9 +3,12 @@ import { computed, ref, watch } from 'vue';
 import DocumentPreviewCard from '../components/DocumentPreviewCard.vue';
 import { useAppStore } from '../stores/app-store';
 import {
+  colorizeSealTemplateUrl,
   generateStampPreviewUrl,
   getOfficialSealTemplateUrl,
+  getStampColorOptions,
   getStampFontOptions,
+  normalizeStampColor,
   normalizeStampFontKey,
   normalizeStampText,
 } from '../utils/stamp-generator';
@@ -13,13 +16,25 @@ import {
 const appStore = useAppStore();
 const generatedStampContent = ref(appStore.stamp.content || '');
 const selectedStampFontKey = ref(normalizeStampFontKey(appStore.stamp.fontKey));
+const selectedStampColor = ref(normalizeStampColor(appStore.stamp.color));
 const previewGeneratedStamp = ref(null);
 const officialSealTemplateUrl = getOfficialSealTemplateUrl();
+const tintedSealTemplateUrl = ref(officialSealTemplateUrl);
 const stampFontOptions = getStampFontOptions();
+const stampColorOptions = getStampColorOptions();
+let stampPreviewRequestId = 0;
+let stampColorInputTimer = null;
 const selectedStampFontLabel = computed(() => {
   const normalizedFontKey = normalizeStampFontKey(selectedStampFontKey.value);
   return stampFontOptions.find((option) => option.key === normalizedFontKey)?.label || '国标仿宋';
 });
+const selectedStampColorLabel = computed(() => {
+  const normalizedColor = normalizeStampColor(selectedStampColor.value);
+  return stampColorOptions.find((option) => option.value === normalizedColor)?.label || `自定义 ${normalizedColor}`;
+});
+const isCustomStampColor = computed(() => (
+  !stampColorOptions.some((option) => option.value === normalizeStampColor(selectedStampColor.value))
+));
 
 const stampFileLabel = computed(() => {
   if (appStore.stamp.source === 'generated' && appStore.stamp.previewUrl) {
@@ -28,6 +43,11 @@ const stampFileLabel = computed(() => {
   return appStore.stamp.imagePath || '未导入盖章图片';
 });
 const hasGeneratedPreview = computed(() => Boolean(previewGeneratedStamp.value?.previewUrl));
+const stampPreviewMeta = computed(() => {
+  const colorLabel = `当前颜色：${selectedStampColorLabel.value}`;
+  if (!hasGeneratedPreview.value) return colorLabel;
+  return `当前字体：${selectedStampFontLabel.value} · ${colorLabel}`;
+});
 
 watch(
   () => appStore.stamp.content,
@@ -48,24 +68,47 @@ watch(
   { immediate: true },
 );
 
+watch(
+  () => appStore.stamp.color,
+  (nextValue) => {
+    if (!previewGeneratedStamp.value) {
+      selectedStampColor.value = normalizeStampColor(nextValue);
+    }
+  },
+  { immediate: true },
+);
+
+watch(
+  [selectedStampColor, () => appStore.stamp.realistic],
+  async ([nextColor, nextRealistic]) => {
+    const requestColor = normalizeStampColor(nextColor);
+    const requestRealistic = Boolean(nextRealistic);
+    const nextUrl = await colorizeSealTemplateUrl(requestColor, { realistic: requestRealistic });
+    if (normalizeStampColor(selectedStampColor.value) !== requestColor) return;
+    if (Boolean(appStore.stamp.realistic) !== requestRealistic) return;
+    tintedSealTemplateUrl.value = nextUrl;
+  },
+  { immediate: true },
+);
+
 watch(selectedStampFontKey, async (nextValue, previousValue) => {
   if (!generatedStampContent.value || nextValue === previousValue) return;
   if (!previewGeneratedStamp.value) return;
-
-  const normalizedText = normalizeStampText(generatedStampContent.value);
-  const normalizedFontKey = normalizeStampFontKey(nextValue);
-  previewGeneratedStamp.value = {
-    content: normalizedText,
-    fontKey: normalizedFontKey,
-    previewUrl: await generateStampPreviewUrl({
-      text: normalizedText,
-      fontKey: normalizedFontKey,
-    }),
-  };
+  await refreshGeneratedPreview();
 });
 
 function handleRandomizePositionChange(event) {
   appStore.setStampRandomizePosition(event.target.checked);
+}
+
+async function handleRealisticChange(event) {
+  const enabled = event.target.checked;
+  try {
+    await appStore.setStampRealistic(enabled);
+    await refreshGeneratedPreview();
+  } catch (error) {
+    window.alert(`更新仿真效果失败：${error?.message || '未知错误'}`);
+  }
 }
 
 async function handleSelectStampFile() {
@@ -76,6 +119,47 @@ async function handleSelectStampFile() {
 async function handleClearStamp() {
   previewGeneratedStamp.value = null;
   await appStore.clearStampFile();
+}
+
+async function refreshGeneratedPreview() {
+  if (!previewGeneratedStamp.value || !generatedStampContent.value) return;
+  const requestId = ++stampPreviewRequestId;
+  const normalizedText = normalizeStampText(generatedStampContent.value);
+  const normalizedFontKey = normalizeStampFontKey(selectedStampFontKey.value);
+  const normalizedColor = normalizeStampColor(selectedStampColor.value);
+  const previewUrl = await generateStampPreviewUrl({
+    text: normalizedText,
+    fontKey: normalizedFontKey,
+    color: normalizedColor,
+    realistic: appStore.stamp.realistic,
+  });
+  if (requestId !== stampPreviewRequestId || !normalizedText) return;
+  previewGeneratedStamp.value = {
+    content: normalizedText,
+    fontKey: normalizedFontKey,
+    color: normalizedColor,
+    previewUrl,
+  };
+}
+
+function handleStampColorInput(event) {
+  selectedStampColor.value = normalizeStampColor(event.target.value);
+  window.clearTimeout(stampColorInputTimer);
+  stampColorInputTimer = window.setTimeout(() => {
+    refreshGeneratedPreview();
+  }, 80);
+}
+
+async function commitStampColor(color) {
+  const normalizedColor = normalizeStampColor(color);
+  selectedStampColor.value = normalizedColor;
+  window.clearTimeout(stampColorInputTimer);
+  try {
+    await refreshGeneratedPreview();
+    await appStore.setStampColor(normalizedColor);
+  } catch (error) {
+    window.alert(`更新盖章颜色失败：${error?.message || '未知错误'}`);
+  }
 }
 
 async function handlePasteStampContent() {
@@ -101,19 +185,24 @@ async function handleGenerateStamp() {
     return;
   }
   const normalizedFontKey = normalizeStampFontKey(selectedStampFontKey.value);
+  const normalizedColor = normalizeStampColor(selectedStampColor.value);
   try {
     const previewUrl = await generateStampPreviewUrl({
       text: normalizedText,
       fontKey: normalizedFontKey,
+      color: normalizedColor,
+      realistic: appStore.stamp.realistic,
     });
     previewGeneratedStamp.value = {
       content: normalizedText,
       fontKey: normalizedFontKey,
+      color: normalizedColor,
       previewUrl,
     };
     selectedStampFontKey.value = normalizedFontKey;
+    selectedStampColor.value = normalizedColor;
     generatedStampContent.value = normalizedText;
-    await appStore.saveGeneratedStamp(normalizedText, previewUrl, normalizedFontKey);
+    await appStore.saveGeneratedStamp(normalizedText, previewUrl, normalizedFontKey, normalizedColor);
   } catch (error) {
     window.alert(`生成盖章失败：${error?.message || '未知错误'}`);
   }
@@ -261,11 +350,56 @@ async function handleSaveGeneratedStamp() {
           </div>
         </label>
 
+        <div class="field-item stamp-color-field">
+          <span>盖章颜色</span>
+          <div class="stamp-color-palette" role="group" aria-label="盖章颜料盘">
+            <button
+              v-for="option in stampColorOptions"
+              :key="option.value"
+              type="button"
+              class="stamp-color-swatch"
+              :class="{ 'is-selected': selectedStampColor === option.value }"
+              :style="{ backgroundColor: option.value }"
+              :title="option.label"
+              :aria-label="option.label"
+              :aria-pressed="selectedStampColor === option.value"
+              @click="commitStampColor(option.value)"
+            >
+              <svg v-if="selectedStampColor === option.value" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M5 12.5 9.2 17 19 7" />
+              </svg>
+            </button>
+            <label
+              class="stamp-color-custom"
+              :class="{ 'is-selected': isCustomStampColor }"
+              title="自定义颜色"
+            >
+              <input
+                :value="selectedStampColor"
+                type="color"
+                aria-label="自定义盖章颜色"
+                @input="handleStampColorInput"
+                @change="commitStampColor($event.target.value)"
+              />
+            </label>
+            <span class="stamp-color-value">{{ selectedStampColorLabel }}</span>
+          </div>
+        </div>
+
+        <label class="field-checkbox stamp-realistic-checkbox">
+          <input
+            :checked="appStore.stamp.realistic"
+            type="checkbox"
+            @change="handleRealisticChange"
+          />
+          <span>仿真，墨迹深浅不均匀，更接近真实盖章</span>
+        </label>
+
         <div class="stamp-template-preview-card">
           <span class="stamp-template-label">{{ hasGeneratedPreview ? '本地预览' : '原始模版' }}</span>
-          <span v-if="hasGeneratedPreview" class="stamp-template-meta">当前字体：{{ selectedStampFontLabel }}</span>
+          <span class="stamp-template-meta">{{ stampPreviewMeta }}</span>
           <img
-            :src="previewGeneratedStamp?.previewUrl || officialSealTemplateUrl"
+            :src="previewGeneratedStamp?.previewUrl || tintedSealTemplateUrl"
             :alt="hasGeneratedPreview ? '本地预览生成印章' : '电子印章模版'"
           />
         </div>
@@ -409,8 +543,96 @@ async function handleSaveGeneratedStamp() {
   height: 18px;
 }
 
-.stamp-font-field {
+.stamp-font-field,
+.stamp-color-field {
   gap: 8px;
+}
+
+.stamp-color-palette {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid rgba(76, 99, 155, 0.2);
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(241, 246, 255, 0.95));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 10px 24px rgba(59, 93, 201, 0.1);
+}
+
+.stamp-color-swatch,
+.stamp-color-custom {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(23, 32, 51, 0.16);
+  cursor: pointer;
+}
+
+.stamp-color-swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.stamp-color-swatch svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.stamp-color-swatch.is-selected,
+.stamp-color-custom.is-selected {
+  box-shadow: 0 0 0 2px #fff, 0 0 0 4px #3258d6;
+}
+
+.stamp-color-swatch:focus-visible,
+.stamp-color-custom:focus-within {
+  outline: none;
+  box-shadow: 0 0 0 2px #fff, 0 0 0 4px #3258d6;
+}
+
+.stamp-color-custom {
+  position: relative;
+  background: conic-gradient(#ff2f2f, #ffd000, #21c45a, #2f6bff, #9b4dff, #ff2f2f);
+}
+
+.stamp-color-custom input {
+  position: absolute;
+  inset: 3px;
+  width: calc(100% - 6px);
+  height: calc(100% - 6px);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+
+.stamp-color-custom input::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.stamp-color-custom input::-webkit-color-swatch {
+  border: 0;
+  border-radius: 50%;
+}
+
+.stamp-color-value {
+  min-width: 0;
+  margin-left: auto;
+  color: #51607d;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .stamp-font-select-wrap {
@@ -562,7 +784,8 @@ async function handleSaveGeneratedStamp() {
   font-size: 13px;
 }
 
-.stamp-config-checkbox {
+.stamp-config-checkbox,
+.stamp-realistic-checkbox {
   margin-top: 0;
 }
 </style>

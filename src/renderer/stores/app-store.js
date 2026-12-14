@@ -1,7 +1,14 @@
 import { defineStore } from 'pinia';
 import { buildUniqueExportFileName } from '../utils/document-template';
 import { buildInitialRichTextContent, DEFAULT_RICH_TEXT_CONTENT, EMPTY_RICH_TEXT_CONTENT } from '../utils/rich-text';
-import { generateStampPreviewUrl, normalizeStampFontKey, normalizeStampText } from '../utils/stamp-generator';
+import { getDefaultSealBoxSize } from '../utils/stamp-layout';
+import {
+  DEFAULT_STAMP_COLOR,
+  generateStampPreviewUrl,
+  normalizeStampColor,
+  normalizeStampFontKey,
+  normalizeStampText,
+} from '../utils/stamp-generator';
 
 let notificationTimer = null;
 
@@ -67,11 +74,18 @@ const CURRENT_STAMP_BOX = {
   width: 284,
   height: 284,
 };
-const DEFAULT_STAMP_BOX = {
+const PREVIOUS_DEFAULT_STAMP_BOX = {
   x: 379,
   y: 231,
   width: 284,
   height: 284,
+};
+const DEFAULT_SEAL_BOX_SIZE = getDefaultSealBoxSize();
+const DEFAULT_STAMP_BOX = {
+  x: PREVIOUS_DEFAULT_STAMP_BOX.x + Math.round((PREVIOUS_DEFAULT_STAMP_BOX.width - DEFAULT_SEAL_BOX_SIZE) / 2),
+  y: PREVIOUS_DEFAULT_STAMP_BOX.y + Math.round((PREVIOUS_DEFAULT_STAMP_BOX.height - DEFAULT_SEAL_BOX_SIZE) / 2),
+  width: DEFAULT_SEAL_BOX_SIZE,
+  height: DEFAULT_SEAL_BOX_SIZE,
 };
 const OLD_DEFAULT_STAMP_BOX = {
   x: 408,
@@ -84,7 +98,9 @@ const DEFAULT_STAMP = {
   imagePath: '',
   content: '',
   fontKey: 'guobiao-fangsong',
+  color: DEFAULT_STAMP_COLOR,
   previewUrl: '',
+  realistic: false,
   randomizePosition: false,
   randomSeedNonce: 0,
   box: { ...DEFAULT_STAMP_BOX },
@@ -163,10 +179,13 @@ function normalizeLoadedStamp(stamp = {}) {
     fontKey: normalizeStampFontKey(stamp.fontKey) === 'electronic-seal'
       ? DEFAULT_STAMP.fontKey
       : normalizeStampFontKey(stamp.fontKey),
+    color: normalizeStampColor(stamp.color),
+    realistic: Boolean(stamp.realistic),
     box: isSameBox(stamp.box, LEGACY_STAMP_BOX)
       || isSameBox(stamp.box, PREVIOUS_STAMP_BOX)
       || isSameBox(stamp.box, CURRENT_STAMP_BOX)
       || isSameBox(stamp.box, OLD_DEFAULT_STAMP_BOX)
+      || isSameBox(stamp.box, PREVIOUS_DEFAULT_STAMP_BOX)
       ? { ...DEFAULT_STAMP.box }
       : {
           ...DEFAULT_STAMP.box,
@@ -194,7 +213,9 @@ function buildBootstrapStamp(stamp = {}) {
     imagePath: normalizedStamp.imagePath || DEFAULT_STAMP.imagePath,
     content: normalizedStamp.content || DEFAULT_STAMP.content,
     fontKey: normalizedStamp.fontKey || DEFAULT_STAMP.fontKey,
+    color: normalizedStamp.color || DEFAULT_STAMP.color,
     previewUrl: '',
+    realistic: Boolean(normalizedStamp.realistic),
     randomizePosition: Boolean(normalizedStamp.randomizePosition),
     randomSeedNonce: Math.max(0, Number(normalizedStamp.randomSeedNonce) || 0),
     box: { ...DEFAULT_STAMP.box },
@@ -265,6 +286,8 @@ export const useAppStore = defineStore('application-form', {
           imagePath: this.stamp.imagePath,
           content: this.stamp.content,
           fontKey: this.stamp.fontKey,
+          color: this.stamp.color,
+          realistic: Boolean(this.stamp.realistic),
           randomizePosition: Boolean(this.stamp.randomizePosition),
           randomSeedNonce: Math.max(0, Number(this.stamp.randomSeedNonce) || 0),
           box: toSerializableObject(this.stamp.box),
@@ -279,8 +302,16 @@ export const useAppStore = defineStore('application-form', {
           ...((config.template || {}).textBox || {}),
         },
       };
+      const responseStamp = config.stamp || {};
+      const loadedStamp = normalizeLoadedStamp(responseStamp);
       this.stamp = {
-        ...normalizeLoadedStamp(config.stamp || {}),
+        ...loadedStamp,
+        color: Object.prototype.hasOwnProperty.call(responseStamp, 'color')
+          ? loadedStamp.color
+          : this.stamp.color,
+        realistic: Object.prototype.hasOwnProperty.call(responseStamp, 'realistic')
+          ? loadedStamp.realistic
+          : this.stamp.realistic,
         previewUrl: this.stamp.previewUrl,
       };
       this.outputDir = config.outputDir || '';
@@ -339,7 +370,7 @@ export const useAppStore = defineStore('application-form', {
       this.stamp.previewUrl = '';
       await this.persistConfig();
     },
-    async generateStampByText(text, fontKey = this.stamp.fontKey) {
+    async generateStampByText(text, fontKey = this.stamp.fontKey, color = this.stamp.color) {
       const normalizedText = normalizeStampText(text);
       if (!normalizedText) {
         if (typeof window !== 'undefined' && typeof window.alert === 'function') {
@@ -348,18 +379,23 @@ export const useAppStore = defineStore('application-form', {
         return false;
       }
 
+      const normalizedColor = normalizeStampColor(color);
       return {
         content: normalizedText,
         fontKey: normalizeStampFontKey(fontKey),
+        color: normalizedColor,
         previewUrl: await generateStampPreviewUrl({
           text: normalizedText,
           fontKey,
+          color: normalizedColor,
+          realistic: this.stamp.realistic,
         }),
       };
     },
-    async saveGeneratedStamp(text, previewUrl = '', fontKey = this.stamp.fontKey) {
+    async saveGeneratedStamp(text, previewUrl = '', fontKey = this.stamp.fontKey, color = this.stamp.color) {
       const normalizedText = normalizeStampText(text);
       const normalizedFontKey = normalizeStampFontKey(fontKey);
+      const normalizedColor = normalizeStampColor(color);
       if (!normalizedText) {
         if (typeof window !== 'undefined' && typeof window.alert === 'function') {
           window.alert('请输入盖章内容');
@@ -370,13 +406,25 @@ export const useAppStore = defineStore('application-form', {
       this.stamp.source = 'generated';
       this.stamp.content = normalizedText;
       this.stamp.fontKey = normalizedFontKey;
+      this.stamp.color = normalizedColor;
       this.stamp.imagePath = '';
       this.stamp.previewUrl = previewUrl || (await generateStampPreviewUrl({
         text: normalizedText,
         fontKey: normalizedFontKey,
+        color: normalizedColor,
+        realistic: this.stamp.realistic,
       }));
       await this.persistConfig();
       return true;
+    },
+    async setStampColor(color) {
+      const normalizedColor = normalizeStampColor(color);
+      if (this.stamp.color === normalizedColor) return;
+      this.stamp.color = normalizedColor;
+      await this.persistConfig();
+      if (this.stamp.source === 'generated' && this.stamp.content) {
+        await this.refreshStampPreview();
+      }
     },
     async selectOutputDir() {
       const outputDir = await window.applicationFormApi.selectOutputDir();
@@ -395,7 +443,7 @@ export const useAppStore = defineStore('application-form', {
       this.exportHistory = await window.applicationFormApi.pushExportHistory(record);
     },
     async exportDocuments() {
-      if (!this.records.length || this.exporting) return;
+      if (this.exporting) return;
 
       const outputDir = await window.applicationFormApi.selectOutputDir();
       if (!outputDir) return;
@@ -407,13 +455,23 @@ export const useAppStore = defineStore('application-form', {
         const items = [];
         const usedNameMap = new Map();
         const exportSettings = normalizeLoadedExportSettings(toSerializableObject(this.exportSettings));
-        for (let index = 0; index < this.records.length; index += 1) {
-          const record = this.records[index];
+        const pages = this.records.length
+          ? this.records.map((record, index) => ({
+              pageName: record.name,
+              pageNumber: index + 1,
+              fileBaseName: record.name,
+            }))
+          : [{
+              pageName: '',
+              pageNumber: 1,
+              fileBaseName: this.template.title || '申请书',
+            }];
+        for (const page of pages) {
           let dataUrl = '';
           try {
             dataUrl = await window.applicationFormApi.capturePreviewPage({
-              pageName: record.name,
-              pageNumber: index + 1,
+              pageName: page.pageName,
+              pageNumber: page.pageNumber,
               template: toSerializableObject(this.template),
               stamp: toSerializableObject(this.stamp),
               exportSettings,
@@ -422,7 +480,7 @@ export const useAppStore = defineStore('application-form', {
             throw new Error(`capturePreviewPage: ${error?.message || '未知错误'}`);
           }
           items.push({
-            fileName: buildUniqueExportFileName(record.name, usedNameMap, exportSettings.format),
+            fileName: buildUniqueExportFileName(page.fileBaseName, usedNameMap, exportSettings.format),
             dataUrl,
           });
         }
@@ -437,12 +495,12 @@ export const useAppStore = defineStore('application-form', {
         const record = {
           id: `batch-${Date.now()}`,
           createdAt: new Date().toLocaleString('zh-CN'),
-          totalCount: this.records.length,
+          totalCount: pages.length,
           successCount: result.files.length,
-          failedCount: Math.max(0, this.records.length - result.files.length),
+          failedCount: Math.max(0, pages.length - result.files.length),
           outputDir: result.outputDir,
           format: exportSettings.format,
-          status: result.files.length === this.records.length ? 'success' : 'partial',
+          status: result.files.length === pages.length ? 'success' : 'partial',
         };
         this.exportHistory = await window.applicationFormApi.pushExportHistory(record);
       } catch (error) {
@@ -520,6 +578,15 @@ export const useAppStore = defineStore('application-form', {
       this.drawMode = 'none';
       await this.persistConfig();
     },
+    async setStampRealistic(enabled) {
+      const nextEnabled = Boolean(enabled);
+      if (this.stamp.realistic === nextEnabled) return;
+      this.stamp.realistic = nextEnabled;
+      await this.persistConfig();
+      if (this.stamp.source === 'generated' && this.stamp.content) {
+        await this.refreshStampPreview();
+      }
+    },
     setStampRandomizePosition(enabled) {
       const nextEnabled = Boolean(enabled);
       if (nextEnabled && !this.stamp.randomizePosition) {
@@ -532,6 +599,8 @@ export const useAppStore = defineStore('application-form', {
         this.stamp.previewUrl = await generateStampPreviewUrl({
           text: this.stamp.content,
           fontKey: this.stamp.fontKey,
+          color: this.stamp.color,
+          realistic: this.stamp.realistic,
         });
         return;
       }

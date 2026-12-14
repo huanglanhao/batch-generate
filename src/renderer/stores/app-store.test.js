@@ -71,14 +71,15 @@ describe('app store bootstrap defaults', () => {
     expect(stamp.imagePath).toBe('/tmp/company-stamp.png');
     expect(stamp.content).toBe('中山悟然电子商务有限公司');
     expect(stamp.fontKey).toBe('guobiao-fangsong');
+    expect(stamp.color).toBe('#ff2f2f');
     expect(stamp.previewUrl).toBe('');
     expect(stamp.randomizePosition).toBe(true);
     expect(stamp.randomSeedNonce).toBe(3);
     expect(stamp.box).toEqual({
-      x: 379,
-      y: 231,
-      width: 284,
-      height: 284,
+      x: 416,
+      y: 268,
+      width: 210,
+      height: 210,
     });
   });
 
@@ -90,6 +91,13 @@ describe('app store bootstrap defaults', () => {
     });
 
     expect(stamp.fontKey).toBe('guobiao-fangsong');
+    expect(stamp.color).toBe('#ff2f2f');
+  });
+
+  it('keeps a chosen stamp color and falls back to the current red', () => {
+    expect(buildBootstrapStamp({ color: '#1D4F91' }).color).toBe('#1d4f91');
+    expect(buildBootstrapStamp({ color: '#abc' }).color).toBe('#aabbcc');
+    expect(buildBootstrapStamp({ color: 'blue' }).color).toBe('#ff2f2f');
   });
 
   it('exports documents through the preview capture pipeline', async () => {
@@ -161,6 +169,58 @@ describe('app store bootstrap defaults', () => {
     });
   });
 
+  it('exports the current document when no names or stamp are imported', async () => {
+    const store = useAppStore();
+    store.records = [];
+    store.stamp = {
+      ...store.stamp,
+      imagePath: '',
+      previewUrl: '',
+    };
+    store.template = {
+      ...store.template,
+      title: '登录手机号码修改申请书',
+    };
+    store.exportSettings = {
+      format: 'jpg',
+      width: 2480,
+      height: 3508,
+      jpegQuality: 100,
+    };
+
+    window.applicationFormApi.selectOutputDir.mockResolvedValue('/tmp/output');
+    window.applicationFormApi.capturePreviewPage.mockResolvedValue('data:image/jpeg;base64,CCC');
+    window.applicationFormApi.writeExportImages.mockResolvedValue({
+      outputDir: '/tmp/output',
+      files: ['/tmp/output/登录手机号码修改申请书.jpg'],
+    });
+    window.applicationFormApi.saveConfig.mockResolvedValue({
+      template: store.template,
+      stamp: store.stamp,
+      outputDir: '/tmp/output',
+      exportSettings: store.exportSettings,
+    });
+    window.applicationFormApi.pushExportHistory.mockResolvedValue([]);
+
+    await store.exportDocuments();
+
+    expect(window.applicationFormApi.capturePreviewPage).toHaveBeenCalledTimes(1);
+    expect(window.applicationFormApi.capturePreviewPage).toHaveBeenCalledWith(expect.objectContaining({
+      pageName: '',
+      pageNumber: 1,
+      stamp: expect.objectContaining({
+        imagePath: '',
+        previewUrl: '',
+      }),
+    }));
+    expect(window.applicationFormApi.writeExportImages).toHaveBeenCalledWith({
+      outputDir: '/tmp/output',
+      items: [
+        { fileName: '登录手机号码修改申请书.jpg', dataUrl: 'data:image/jpeg;base64,CCC' },
+      ],
+    });
+  });
+
   it('saves generated stamp only after explicit confirmation', async () => {
     const store = useAppStore();
     window.applicationFormApi.saveConfig.mockResolvedValue({
@@ -170,6 +230,7 @@ describe('app store bootstrap defaults', () => {
         imagePath: '',
         content: '中山悟然电子商务有限公司',
         fontKey: 'guobiao-fangsong',
+        color: '#1d4f91',
         randomizePosition: false,
         randomSeedNonce: 0,
         box: store.stamp.box,
@@ -182,19 +243,60 @@ describe('app store bootstrap defaults', () => {
       '中山悟然电子商务有限公司',
       'data:image/png;base64,SEAL',
       'guobiao-fangsong',
+      '#1d4f91',
     );
 
     expect(saved).toBe(true);
     expect(store.stamp.source).toBe('generated');
     expect(store.stamp.content).toBe('中山悟然电子商务有限公司');
     expect(store.stamp.fontKey).toBe('guobiao-fangsong');
+    expect(store.stamp.color).toBe('#1d4f91');
     expect(store.stamp.previewUrl).toBe('data:image/png;base64,SEAL');
     expect(window.applicationFormApi.saveConfig).toHaveBeenCalledWith(expect.objectContaining({
       stamp: expect.objectContaining({
         source: 'generated',
         content: '中山悟然电子商务有限公司',
         fontKey: 'guobiao-fangsong',
+        color: '#1d4f91',
         imagePath: '',
+      }),
+    }));
+  });
+
+  it('persists the selected stamp color', async () => {
+    const store = useAppStore();
+    window.applicationFormApi.saveConfig.mockImplementation(async (payload) => ({
+      template: store.template,
+      stamp: payload.stamp,
+      outputDir: '',
+      exportSettings: store.exportSettings,
+    }));
+
+    await store.setStampColor('#1D4F91');
+
+    expect(store.stamp.color).toBe('#1d4f91');
+    expect(window.applicationFormApi.saveConfig).toHaveBeenCalledWith(expect.objectContaining({
+      stamp: expect.objectContaining({
+        color: '#1d4f91',
+      }),
+    }));
+  });
+
+  it('persists the realistic stamp ink option', async () => {
+    const store = useAppStore();
+    window.applicationFormApi.saveConfig.mockImplementation(async (payload) => ({
+      template: store.template,
+      stamp: payload.stamp,
+      outputDir: '',
+      exportSettings: store.exportSettings,
+    }));
+
+    await store.setStampRealistic(true);
+
+    expect(store.stamp.realistic).toBe(true);
+    expect(window.applicationFormApi.saveConfig).toHaveBeenCalledWith(expect.objectContaining({
+      stamp: expect.objectContaining({
+        realistic: true,
       }),
     }));
   });

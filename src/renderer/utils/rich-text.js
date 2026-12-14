@@ -7,6 +7,11 @@ const VARIABLE_TOKENS = {
     placeholder: '{{name}}',
   },
 };
+const BLANK_TOKEN_LABEL = '空壳占位';
+const BLANK_LENGTH_MIN = 1;
+const BLANK_LENGTH_MAX = 40;
+const DEFAULT_BLANK_LENGTH = 4;
+const BLANK_ID_PATTERN = /^b[a-z0-9]{8,32}$/;
 const LEGACY_DEFAULT_RICH_TEXT_CONTENT =
   '<div style="text-align: center;"><span style="font-size: 30px; font-weight: 700;">申请书</span></div><div><br></div><div><span data-variable="name">${名称占位符}</span></div>';
 const PREVIOUS_DEFAULT_RICH_TEXT_CONTENT =
@@ -183,6 +188,76 @@ function getSafeVariableName(value) {
   return '';
 }
 
+export function normalizeBlankLength(value) {
+  const length = Number.parseInt(String(value ?? '').trim(), 10);
+  if (!Number.isInteger(length) || length < BLANK_LENGTH_MIN || length > BLANK_LENGTH_MAX) return 0;
+  return length;
+}
+
+export function sanitizeBlankId(value) {
+  const normalized = String(value || '').trim();
+  if (!BLANK_ID_PATTERN.test(normalized)) return '';
+  return normalized;
+}
+
+function readBlankMeta(node) {
+  if (node.getAttribute('data-blank') !== '1') return null;
+  return {
+    id: sanitizeBlankId(node.getAttribute('data-blank-id')),
+    length: normalizeBlankLength(node.getAttribute('data-blank-length')),
+    underline: node.getAttribute('data-blank-underline') === '1',
+  };
+}
+
+function blankSpaceText(length) {
+  const safeLength = normalizeBlankLength(length) || DEFAULT_BLANK_LENGTH;
+  return '\u3000'.repeat(safeLength);
+}
+
+function applyBlankTokenAttributes(element, meta) {
+  element.setAttribute('data-blank', '1');
+  if (meta.id) {
+    element.setAttribute('data-blank-id', meta.id);
+  }
+  if (meta.length) {
+    element.setAttribute('data-blank-length', String(meta.length));
+  }
+  if (meta.underline && meta.length) {
+    element.setAttribute('data-blank-underline', '1');
+  }
+  element.style.removeProperty('text-decoration');
+  element.style.removeProperty('text-underline-offset');
+  element.style.removeProperty('background');
+  element.style.removeProperty('background-color');
+  element.textContent = blankSpaceText(meta.length);
+}
+
+function renderBlankTokenHtml(meta) {
+  const spaces = escapeHtml(blankSpaceText(meta?.length));
+  if (!meta?.underline || !meta?.length) return spaces;
+  return `<span style="text-decoration: underline; text-underline-offset: 2px;">${spaces}</span>`;
+}
+
+function decorateBlankToken(element) {
+  const length = normalizeBlankLength(element.getAttribute('data-blank-length'));
+  const underline = length > 0 && element.getAttribute('data-blank-underline') === '1';
+  element.setAttribute('data-blank', '1');
+  element.setAttribute('contenteditable', 'false');
+  element.classList.add('document-blank-token');
+  element.classList.toggle('is-underlined', underline);
+  element.textContent = blankSpaceText(length);
+  element.removeAttribute('title');
+  element.style.removeProperty('background');
+  element.style.removeProperty('background-color');
+  if (underline) {
+    element.style.textDecoration = 'underline';
+    element.style.textUnderlineOffset = '2px';
+  } else {
+    element.style.removeProperty('text-decoration');
+    element.style.removeProperty('text-underline-offset');
+  }
+}
+
 function getVariableDisplayText(variableName, variables = {}) {
   const value = String(variables?.[variableName] || '').trim();
   return value || VARIABLE_TOKENS[variableName].label;
@@ -251,6 +326,12 @@ function sanitizeNode(node, doc) {
     if (variableName) {
       element.setAttribute('data-variable', variableName);
       element.textContent = VARIABLE_TOKENS[variableName].label;
+      return element;
+    }
+
+    const blankMeta = readBlankMeta(node);
+    if (blankMeta) {
+      applyBlankTokenAttributes(element, blankMeta);
       return element;
     }
 
@@ -332,10 +413,17 @@ export function renderRichTextTemplate(contentHtml, variables = {}) {
   const parsed = parser.parseFromString(`<div>${html}</div>`, 'text/html');
   const root = parsed.body.firstElementChild;
 
+  Array.from(root?.querySelectorAll('[data-blank]') || []).forEach((element) => {
+    const blankMeta = readBlankMeta(element);
+    if (!blankMeta) return;
+    element.outerHTML = renderBlankTokenHtml(blankMeta);
+  });
+
   Array.from(root?.querySelectorAll('[data-variable]') || []).forEach((element) => {
     const variableName = getSafeVariableName(element.getAttribute('data-variable'));
-    const value = escapeHtml(variables[variableName] || '请导入 template_name 数据');
-    element.outerHTML = value;
+    if (!variableName) return;
+    const rawValue = String(variables[variableName] || '').trim();
+    element.outerHTML = escapeHtml(rawValue || VARIABLE_TOKENS[variableName].label);
   });
 
   return root?.innerHTML || '';
@@ -349,6 +437,9 @@ export function decorateEditorTokens(root, variables = {}) {
     element.classList.add('document-variable-token');
     element.setAttribute('title', '变量符号，导出时会替换为实际名称');
   });
+  Array.from(root.querySelectorAll('[data-blank]')).forEach((element) => {
+    decorateBlankToken(element);
+  });
 }
 
 export function buildVariableTokenHtml(variableName) {
@@ -356,6 +447,11 @@ export function buildVariableTokenHtml(variableName) {
   if (!safeName) return '';
   const label = VARIABLE_TOKENS[safeName].label;
   return `<span data-variable="${safeName}">${label}</span>&nbsp;`;
+}
+
+export function buildBlankTokenHtml() {
+  const spaces = blankSpaceText(DEFAULT_BLANK_LENGTH);
+  return `<span data-blank="1" data-blank-length="${DEFAULT_BLANK_LENGTH}">${spaces}</span>&nbsp;`;
 }
 
 export function buildRichTextDataUrl({
@@ -391,4 +487,10 @@ export function buildRichTextDataUrl({
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
-export { DEFAULT_RICH_TEXT_CONTENT, EMPTY_RICH_TEXT_CONTENT };
+export {
+  BLANK_LENGTH_MAX,
+  BLANK_LENGTH_MIN,
+  BLANK_TOKEN_LABEL,
+  DEFAULT_RICH_TEXT_CONTENT,
+  EMPTY_RICH_TEXT_CONTENT,
+};

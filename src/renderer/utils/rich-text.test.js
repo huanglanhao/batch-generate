@@ -61,6 +61,10 @@ describe('rich text utilities', () => {
     expect(renderRichTextTemplate('<span data-variable="name">${名称占位符}</span>', { name: '<测试>' })).toBe('&lt;测试&gt;');
   });
 
+  it('keeps the name placeholder label when no shop name is imported', () => {
+    expect(renderRichTextTemplate('<span data-variable="name">${名称占位符}</span>', { name: '' })).toBe('${名称占位符}');
+  });
+
   it('shows imported name on editor variable tokens', () => {
     const root = document.createElement('div');
     root.innerHTML = '<div><span data-variable="name">${名称占位符}</span></div>';
@@ -68,6 +72,63 @@ describe('rich text utilities', () => {
     decorateEditorTokens(root, { name: '测试店铺' });
 
     expect(root.querySelector('[data-variable="name"]')?.textContent).toBe('测试店铺');
+  });
+
+  it('keeps blank shell settings and renders them as spaces', () => {
+    const sanitized = sanitizeRichTextHtml(
+      '<div>前文<span data-blank="1" data-blank-id="b12345678" data-blank-length="6" data-blank-underline="1" style="text-decoration: underline;">xxxx</span>后文</div>',
+    );
+
+    expect(sanitized).toContain('data-blank="1"');
+    expect(sanitized).toContain('data-blank-id="b12345678"');
+    expect(sanitized).toContain('data-blank-length="6"');
+    expect(sanitized).toContain('data-blank-underline="1"');
+    expect(sanitized).toContain('\u3000'.repeat(6));
+    expect(sanitized).not.toContain('空壳占位');
+    expect(sanitized).not.toContain('text-decoration');
+    expect(sanitized).not.toContain('background');
+
+    const rendered = renderRichTextTemplate(sanitized, { name: '店铺甲' });
+    expect(rendered).toContain('\u3000'.repeat(6));
+    expect(rendered).toContain('text-decoration: underline');
+    expect(rendered).not.toContain('空壳占位');
+    expect(rendered).not.toContain('data-blank');
+    expect(rendered).not.toContain('background');
+  });
+
+  it('renders an unconfigured blank as plain spaces', () => {
+    expect(renderRichTextTemplate('<span data-blank="1">空壳占位</span>', {})).toBe('\u3000'.repeat(4));
+  });
+
+  it('renders a blank without underline as plain spaces', () => {
+    expect(renderRichTextTemplate('<div><span data-blank="1" data-blank-length="3" data-blank-underline="0">空壳占位</span></div>', {})).toBe(`<div>${'\u3000'.repeat(3)}</div>`);
+  });
+
+  it('drops invalid blank length, underline, and id', () => {
+    const sanitized = sanitizeRichTextHtml('<span data-blank="1" data-blank-id="bad" data-blank-length="999" data-blank-underline="yes">x</span>');
+
+    expect(sanitized).toContain('data-blank="1"');
+    expect(sanitized).toContain('\u3000'.repeat(4));
+    expect(sanitized).not.toContain('空壳占位');
+    expect(sanitized).not.toContain('data-blank-id');
+    expect(sanitized).not.toContain('data-blank-length');
+    expect(sanitized).not.toContain('data-blank-underline');
+  });
+
+  it('shows a configured blank as spaces in the editor', () => {
+    const root = document.createElement('div');
+    root.innerHTML = '<span data-blank="1" data-blank-length="4" data-blank-underline="1">空壳占位</span>';
+
+    decorateEditorTokens(root, {});
+
+    const token = root.querySelector('[data-blank]');
+    expect(token?.textContent).toBe('\u3000'.repeat(4));
+    expect(token?.getAttribute('contenteditable')).toBe('false');
+    expect(token?.getAttribute('title')).toBeNull();
+    expect(token?.classList.contains('document-blank-token')).toBe(true);
+    expect(token?.classList.contains('is-underlined')).toBe(true);
+    expect(token?.style.textDecoration).toContain('underline');
+    expect(token?.style.backgroundColor).toBe('');
   });
 
   it('applies explicit export font family to each paragraph block', () => {

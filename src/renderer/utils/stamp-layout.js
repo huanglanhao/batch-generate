@@ -1,4 +1,15 @@
 export const STAMP_IMAGE_SCALE = 0.72;
+export const PAGE_WIDTH_PX = 794;
+export const PAGE_WIDTH_CM = 21;
+export const SEAL_DIAMETER_CM = 4;
+
+export function getSealDiameterPx() {
+  return (SEAL_DIAMETER_CM * PAGE_WIDTH_PX) / PAGE_WIDTH_CM;
+}
+
+export function getDefaultSealBoxSize() {
+  return Math.round(getSealDiameterPx() / STAMP_IMAGE_SCALE);
+}
 export const STAMP_RANDOM_MIN_EDGE_GAP = 8;
 
 function clamp(value, min, max) {

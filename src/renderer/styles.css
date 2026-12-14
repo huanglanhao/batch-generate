@@ -1177,6 +1177,18 @@ code {
   vertical-align: baseline;
 }
 
+.document-blank-token {
+  cursor: pointer;
+  background: transparent;
+  box-shadow: none;
+  white-space: pre;
+}
+
+.document-blank-token.is-underlined {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .document-stamp-image {
   position: absolute;
   pointer-events: none;

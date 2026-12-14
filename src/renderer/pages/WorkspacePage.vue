@@ -2,12 +2,16 @@
 import { nextTick, onMounted, ref, watch } from 'vue';
 import DocumentPreviewCard from '../components/DocumentPreviewCard.vue';
 import { useAppStore } from '../stores/app-store';
-import { DEFAULT_RICH_TEXT_CONTENT, EMPTY_RICH_TEXT_CONTENT } from '../utils/rich-text';
+import { BLANK_LENGTH_MAX, BLANK_LENGTH_MIN, DEFAULT_RICH_TEXT_CONTENT, EMPTY_RICH_TEXT_CONTENT, normalizeBlankLength } from '../utils/rich-text';
 
 const appStore = useAppStore();
 const previewCardRef = ref(null);
 const importNameDialogVisible = ref(false);
 const importNameText = ref('');
+const blankDialogVisible = ref(false);
+const blankLength = ref(4);
+const blankUnderline = ref(false);
+const blankLengthPresets = [2, 4, 6, 8, 10, 12, 16, 20];
 const selectedTemplatePreset = ref('login-phone');
 const selectedFontFamily = ref(appStore.template.fontFamily);
 const selectedFontSize = ref(String(appStore.template.fontSize));
@@ -231,6 +235,42 @@ function insertNameVariable() {
   previewCardRef.value?.insertVariableToken('name');
 }
 
+function insertBlankToken() {
+  previewCardRef.value?.insertBlankToken();
+}
+
+function openBlankDialog(payload = {}) {
+  const length = normalizeBlankLength(payload.length);
+  blankLength.value = length || 4;
+  blankUnderline.value = Boolean(payload.underline);
+  blankDialogVisible.value = true;
+}
+
+function closeBlankDialog() {
+  blankDialogVisible.value = false;
+}
+
+function confirmBlankToken() {
+  const length = normalizeBlankLength(blankLength.value);
+  if (!length) {
+    if (typeof window !== 'undefined' && typeof window.alert === 'function') {
+      window.alert(`请输入 ${BLANK_LENGTH_MIN} 到 ${BLANK_LENGTH_MAX} 的空壳长度`);
+    }
+    return;
+  }
+  const updated = previewCardRef.value?.updateActiveBlankToken({
+    length,
+    underline: blankUnderline.value,
+  });
+  if (!updated) {
+    if (typeof window !== 'undefined' && typeof window.alert === 'function') {
+      window.alert('没有找到空壳占位，请重新插入');
+    }
+    return;
+  }
+  closeBlankDialog();
+}
+
 function openImportNameDialog() {
   importNameText.value = '';
   importNameDialogVisible.value = true;
@@ -391,9 +431,10 @@ async function handleExportFormatChange(event) {
             盖章位置
           </button>
           <button class="secondary-btn toolbar-action-btn" @click="insertNameVariable">插入名称</button>
+          <button type="button" class="secondary-btn toolbar-action-btn" @click="insertBlankToken">空格占位</button>
           <button class="primary-btn toolbar-action-btn" @click="openImportNameDialog">导入名称</button>
           <button class="primary-btn toolbar-action-btn" @click="appStore.selectStampFile">导入盖章</button>
-          <button class="primary-btn toolbar-action-btn" :disabled="appStore.exporting || !appStore.records.length" @click="appStore.exportDocuments">
+          <button class="primary-btn toolbar-action-btn" :disabled="appStore.exporting" @click="appStore.exportDocuments">
             {{ appStore.exporting ? '导出中...' : `导出 ${appStore.exportSettings.format.toUpperCase()}` }}
           </button>
         </div>
@@ -460,6 +501,7 @@ async function handleExportFormatChange(event) {
             interactive
             @box-drawn="applyDrawnBox"
             @content-updated="syncEditorContent"
+            @blank-token-edit="openBlankDialog"
             @content-persist="persistEditorContent"
             @selection-style-change="syncSelectionStyle"
           />
@@ -504,6 +546,61 @@ async function handleExportFormatChange(event) {
             <button type="button" class="primary-btn" @click="handleConfirmImportNames">确认</button>
           </footer>
         </section>
+      </div>
+    </Teleport>
+
+    <Teleport to="body">
+      <div
+        v-if="blankDialogVisible"
+        class="import-name-mask blank-token-mask"
+        data-blank-dialog
+        @mousedown.self="closeBlankDialog"
+        @keydown.esc="closeBlankDialog"
+      >
+        <form class="import-name-dialog blank-token-dialog" role="dialog" aria-modal="true" aria-labelledby="blank-token-dialog-title" @submit.prevent="confirmBlankToken">
+          <header class="import-name-dialog-header">
+            <h2 id="blank-token-dialog-title">空壳占位</h2>
+            <button type="button" class="import-name-close" aria-label="关闭" @click="closeBlankDialog">×</button>
+          </header>
+
+          <div class="import-name-dialog-body">
+            <label class="blank-length-field">
+              <span>空壳长度</span>
+              <input
+                v-model="blankLength"
+                type="number"
+                :min="BLANK_LENGTH_MIN"
+                :max="BLANK_LENGTH_MAX"
+                step="1"
+                inputmode="numeric"
+                autofocus
+              />
+              <em>字</em>
+            </label>
+            <div class="blank-length-presets" role="group" aria-label="常用长度">
+              <button
+                v-for="item in blankLengthPresets"
+                :key="item"
+                type="button"
+                class="secondary-btn"
+                :class="{ 'is-tool-active': Number(blankLength) === item }"
+                @click="blankLength = item"
+              >
+                {{ item }} 字
+              </button>
+            </div>
+            <label class="blank-underline-option">
+              <input v-model="blankUnderline" type="checkbox" />
+              <span>需要下划线</span>
+            </label>
+            <p class="blank-token-hint">确定后，这段空壳按字数留出空白。勾选后空白带下划线，可以再次点击修改。</p>
+          </div>
+
+          <footer class="import-name-dialog-footer">
+            <button type="button" class="secondary-btn" @click="closeBlankDialog">取消</button>
+            <button type="submit" class="primary-btn">确定</button>
+          </footer>
+        </form>
       </div>
     </Teleport>
   </section>
@@ -617,5 +714,71 @@ async function handleExportFormatChange(event) {
 .import-name-dialog-footer {
   justify-content: flex-end;
   padding: 8px 22px 20px;
+}
+
+.blank-token-dialog {
+  width: min(440px, 100%);
+}
+
+.blank-length-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.blank-length-field span,
+.blank-underline-option span,
+.blank-token-hint {
+  color: #54627e;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.blank-length-field input {
+  width: 96px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid rgba(76, 99, 155, 0.18);
+  border-radius: 12px;
+  background: #f9fbff;
+  color: #172033;
+}
+
+.blank-length-field input:focus {
+  outline: 2px solid rgba(50, 88, 214, 0.28);
+  border-color: #3258d6;
+}
+
+.blank-length-field em {
+  color: #54627e;
+  font-style: normal;
+}
+
+.blank-length-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.blank-length-presets button {
+  min-height: 32px;
+  min-width: 64px;
+  padding: 4px 10px;
+}
+
+.blank-underline-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.blank-underline-option input {
+  width: 16px;
+  height: 16px;
+  accent-color: #3258d6;
+}
+
+.blank-token-hint {
+  margin: 0;
 }
 </style>

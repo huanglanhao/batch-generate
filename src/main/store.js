@@ -22,12 +22,14 @@ const DEFAULT_CONFIG = {
     imagePath: '',
     content: '',
     fontKey: 'guobiao-fangsong',
+    color: '#ff2f2f',
+    realistic: false,
     randomizePosition: false,
     box: {
-      x: 379,
-      y: 269,
-      width: 284,
-      height: 284,
+      x: 416,
+      y: 268,
+      width: 210,
+      height: 210,
     },
   },
   outputDir: '',
@@ -70,6 +72,8 @@ function getConfig() {
       fontKey: storedStamp.fontKey === 'electronic-seal'
         ? DEFAULT_CONFIG.stamp.fontKey
         : (storedStamp.fontKey || DEFAULT_CONFIG.stamp.fontKey),
+      color: storedStamp.color || DEFAULT_CONFIG.stamp.color,
+      realistic: Boolean(storedStamp.realistic),
       box: {
         ...DEFAULT_CONFIG.stamp.box,
         ...(storedStamp.box || {}),
@@ -98,6 +102,8 @@ function saveConfig(payload = {}) {
       imagePath: payload.stamp?.imagePath ?? current.stamp.imagePath,
       content: payload.stamp?.content ?? current.stamp.content,
       fontKey: payload.stamp?.fontKey ?? current.stamp.fontKey,
+      color: payload.stamp?.color ?? current.stamp.color,
+      realistic: payload.stamp?.realistic ?? current.stamp.realistic,
       randomizePosition: payload.stamp?.randomizePosition ?? current.stamp.randomizePosition,
       box: {
         ...current.stamp.box,
